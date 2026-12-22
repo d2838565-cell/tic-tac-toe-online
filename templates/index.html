@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Крестики-нолики онлайн</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      padding: 20px; background: #11121a; color: #f5f3ff;
+      font-family: Arial, sans-serif;
+    }
+    .app {
+      width: min(100%, 390px); padding: 28px; text-align: center;
+      background: #1c1e2b; border: 1px solid #303247;
+      border-radius: 22px; box-shadow: 0 18px 55px #0006;
+    }
+    h1 { margin: 0 0 8px; color: #a78bfa; }
+    .subtitle { color: #9ca3af; font-size: 14px; margin-bottom: 24px; }
+    .panel { display: grid; gap: 12px; }
+    input {
+      width: 100%; padding: 13px; border-radius: 10px;
+      border: 1px solid #41445c; background: #141622; color: white;
+      text-align: center; font-size: 17px; outline: none;
+      text-transform: uppercase;
+    }
+    button {
+      border: 0; border-radius: 10px; padding: 13px 16px;
+      color: white; background: #8056df; font-size: 16px;
+      font-weight: 600; cursor: pointer; transition: .18s;
+    }
+    button:hover { background: #6d43cb; transform: translateY(-1px); }
+    button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+    .secondary { background: #34364b; }
+    .secondary:hover { background: #454861; }
+    .hidden { display: none !important; }
+    .status { min-height: 25px; margin: 18px 0; color: #c4b5fd; }
+    .room { color: #a5b4fc; font-weight: bold; letter-spacing: 2px; }
+    .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+    .cell {
+      aspect-ratio: 1; border-radius: 13px; background: #292c3d;
+      color: white; font-size: clamp(36px, 12vw, 48px);
+      font-weight: bold; padding: 0;
+    }
+    .cell.x { color: #60a5fa; }
+    .cell.o { color: #c084fc; }
+    .cell.win { background: #46506a; }
+    .hint { margin-top: 16px; color: #8d91a7; font-size: 12px; line-height: 1.5; }
+    .error { color: #fca5a5; min-height: 20px; margin-top: 10px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <h1>Крестики-нолики</h1>
+    <div class="subtitle">Онлайн-игра для двух игроков</div>
+
+    <section id="lobby" class="panel">
+      <button id="createBtn">Создать комнату</button>
+      <div style="color:#85899f">или подключиться к существующей</div>
+      <input id="roomInput" maxlength="5" placeholder="КОД КОМНАТЫ">
+      <button id="joinBtn" class="secondary">Присоединиться</button>
+      <div id="error" class="error"></div>
+    </section>
+
+    <section id="game" class="hidden">
+      <div>Комната: <span id="roomCode" class="room"></span></div>
+      <div id="status" class="status">Ожидание второго игрока...</div>
+      <div class="board" id="board">
+        <button class="cell" data-index="0"></button>
+        <button class="cell" data-index="1"></button>
+        <button class="cell" data-index="2"></button>
+        <button class="cell" data-index="3"></button>
+        <button class="cell" data-index="4"></button>
+        <button class="cell" data-index="5"></button>
+        <button class="cell" data-index="6"></button>
+        <button class="cell" data-index="7"></button>
+        <button class="cell" data-index="8"></button>
+      </div>
+      <button id="restartBtn" class="secondary hidden" style="width:100%;margin-top:16px">
+        Сыграть ещё раз
+      </button>
+      <div class="hint">Отправь другу код комнаты. X ходит первым.</div>
+    </section>
+  </main>
+
+<script>
+  const socket = io();
+  let roomCode = "";
+  let myMark = "";
+  let gameState = null;
+
+  const lobby = document.getElementById("lobby");
+  const game = document.getElementById("game");
+  const statusText = document.getElementById("status");
+  const errorText = document.getElementById("error");
+  const cells = [...document.querySelectorAll(".cell")];
+  const restartBtn = document.getElementById("restartBtn");
+
+  document.getElementById("createBtn").onclick = () => {
+    errorText.textContent = "";
+    socket.emit("create_room");
+  };
+
+  document.getElementById("joinBtn").onclick = () => {
+    errorText.textContent = "";
+    const code = document.getElementById("roomInput").value.trim().toUpperCase();
+    if (!code) {
+      errorText.textContent = "Введи код комнаты.";
+      return;
+    }
+    socket.emit("join_room", {code});
+  };
+
+  cells.forEach(cell => {
+    cell.onclick = () => {
+      if (!roomCode) return;
+      socket.emit("make_move", {code: roomCode, index: Number(cell.dataset.index)});
+    };
+  });
+
+  restartBtn.onclick = () => socket.emit("restart_game", {code: roomCode});
+
+  socket.on("room_joined", data => {
+    roomCode = data.code;
+    myMark = data.mark;
+    lobby.classList.add("hidden");
+    game.classList.remove("hidden");
+    document.getElementById("roomCode").textContent = roomCode;
+    render(data.state);
+  });
+
+  socket.on("state_update", render);
+
+  socket.on("error_message", data => {
+    errorText.textContent = data.message;
+  });
+
+  socket.on("opponent_left", () => {
+    roomCode = "";
+    game.classList.add("hidden");
+    lobby.classList.remove("hidden");
+    errorText.textContent = "Соперник отключился. Создай новую комнату.";
+  });
+
+  socket.on("connect_error", () => {
+    errorText.textContent = "Не удалось подключиться к серверу. Обнови страницу.";
+  });
+
+  function render(state) {
+    gameState = state;
+    cells.forEach((cell, i) => {
+      const mark = state.board[i];
+      cell.textContent = mark;
+      cell.className = "cell" + (mark ? " " + mark.toLowerCase() : "");
+      cell.disabled = !mark ? state.status !== "playing" || state.turn !== myMark : true;
+    });
+
+    if (state.status === "waiting") {
+      statusText.textContent = "Ты играешь за X. Ждём второго игрока...";
+    } else if (state.status === "playing") {
+      statusText.textContent = state.turn === myMark
+        ? "Твой ход (" + myMark + ")"
+        : "Ход соперника (" + state.turn + ")";
+    } else if (state.status === "finished") {
+      statusText.textContent = state.winner === myMark
+        ? "Ты победил! 🎉"
+        : "Победил соперник!";
+    } else if (state.status === "draw") {
+      statusText.textContent = "Ничья!";
+    }
+
+    if (state.winning_line) {
+      state.winning_line.forEach(i => cells[i].classList.add("win"));
+    }
+    restartBtn.classList.toggle("hidden", state.status !== "finished" && state.status !== "draw");
+    restartBtn.disabled = state.players !== 2;
+  }
+</script>
+</body>
+</html>
